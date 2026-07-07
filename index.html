@@ -728,7 +728,8 @@
 <body>
     <div id="app">
         <div class="top-bar">
-            <h1 id="appTitle">🎙️ 普通話語音評測</h1>
+            <!-- 修改：h1 初始內容改為純文字（不帶圖示），JavaScript 會動態加上圖片 -->
+            <h1 id="appTitle">普通話語音評測</h1>
             <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
                 <div class="view-tabs">
                     <button data-view="teacher" id="teacherTabBtn">👩‍🏫 教師</button>
@@ -767,11 +768,11 @@
             const BACKEND_URL = '/api/proxy';
 
             // ================================================================
-            // 3. 語言包（修改英文翻譯：Putonghua）
+            // 3. 語言包（修改：appTitle 移除圖示，僅保留文字）
             // ================================================================
             const LANG = {
                 zh: {
-                    appTitle: '普通話語音評測',
+                    appTitle: '普通話語音評測',          // 已移除 🎙️
                     teacherTab: '教師',
                     studentTab: '學生',
                     grade: '年級',
@@ -841,7 +842,7 @@
                     semesterList: ['上學期', '下學期']
                 },
                 en: {
-                    appTitle: 'Putonghua Speech Assessment',
+                    appTitle: 'Putonghua Speech Assessment',   // 已移除圖示
                     teacherTab: 'Teacher',
                     studentTab: 'Student',
                     grade: 'Grade',
@@ -1250,9 +1251,13 @@
 
             // ================================================================
             // 11. 更新頂欄（語言切換時調用）
+            //     修改：現在標題會顯示圖片 + 文字（圖片路徑 images/icon.png）
             // ================================================================
             function updateTopBar() {
-                document.getElementById('appTitle').textContent = `🎙️ ${t('appTitle')}`;
+                // 設定標題為圖片 + 文字，圖片尺寸與文字搭配
+                document.getElementById('appTitle').innerHTML = 
+                    '<img src="images/icon.png" style="height:1.5em; vertical-align:middle; margin-right:6px;"> ' + 
+                    t('appTitle');
                 document.getElementById('teacherTabBtn').textContent = `👩‍🏫 ${t('teacherTab')}`;
                 document.getElementById('studentTabBtn').textContent = `🧑‍🎓 ${t('studentTab')}`;
             }
@@ -2971,7 +2976,7 @@
             // ================================================================
             initConverter();
             startListeningQuestions();
-            updateTopBar(); // 初始化頂欄翻譯
+            updateTopBar(); // 初始化頂欄翻譯（現在會顯示圖片）
             render();
         })();
     </script>
