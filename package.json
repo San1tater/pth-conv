@@ -1,9 +1,8 @@
 {
-  "name": "pth-conv-backend",
+  "name": "pth-speech-assessment",
   "version": "1.0.0",
-  "description": "Backend proxy for Xunfei API",
-  "main": "api/proxy.js",
+  "private": true,
   "dependencies": {
-    "ws": "^8.14.2"
+    "ws": "^8.18.0"
   }
 }
