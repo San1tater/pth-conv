@@ -1,15 +1,17 @@
 const crypto = require('crypto');
-const WebSocket = require('ws');
+
+let WebSocket = null;
+try { WebSocket = require('ws'); } catch (e) { WebSocket = null; }
 
 const APPID = process.env.XUNFEI_APPID;
 const API_KEY = process.env.XUNFEI_API_KEY;
 const API_SECRET = process.env.XUNFEI_API_SECRET;
 const SPARK_URL = 'wss://spark-api.xf-yun.com/v4.0/chat';
+const SPARK_TIMEOUT = 30000;
+const MAX_ANSWER_CHARS = 1200;
 
 /**
  * 根據語言生成評分提示詞
- * - 若 lang === 'zh'，使用中文提示詞 + 中文輸出
- * - 若 lang === 'en'，使用中文提示詞（評分規則精確），但要求所有文字輸出為英文
  */
 function buildPrompt(questionInfo, answerText, lang) {
     const isOpen = questionInfo.type === 'open';
@@ -17,7 +19,6 @@ function buildPrompt(questionInfo, answerText, lang) {
     const keywords = (questionInfo.keywords || []).join('、');
     const subQs = questionInfo.subQuestions || [];
 
-    // ---- 中文提示詞（完整、嚴謹） ----
     const coreInstructionZh = `你收到的是語音轉寫文字，非書面文字。評分時：
 - 語音準確度：根據轉寫流暢度與相關性推斷發音清晰度。同音字（如「可譽」轉為「可遇」）視為正確，不扣分。
 - 學生是看圖/看問題說話，嚴禁使用「聽」、「寫」、「錯字」等詞語。
@@ -29,7 +30,6 @@ function buildPrompt(questionInfo, answerText, lang) {
 
     const richnessRuleZh = `豐富度（僅開放式）：綜合結構（時人地事、起承轉合）、情節擴充、詞彙多樣性、修飾語運用，四項平均。`;
 
-    // ---- 根據題型組裝提示詞 ----
     let prompt = '';
 
     if (isOpen) {
@@ -50,9 +50,7 @@ ${richnessRuleZh}
     } else {
         let subPrompt = '';
         subQs.forEach((sq, i) => {
-            const sqRef = sq.answer || '';
-            const sqKw = (sq.keywords || []).join('、');
-            subPrompt += `子問題${i+1}：${sq.question}\n參考答案：${sqRef}\n關鍵字：${sqKw}\n`;
+            subPrompt += `子問題${i + 1}：${sq.question}\n參考答案：${sq.answer || ''}\n關鍵字：${(sq.keywords || []).join('、')}\n`;
         });
 
         prompt = `題目：半固定式看圖答問題
@@ -70,7 +68,6 @@ ${completenessRuleZh}
 輸出 JSON：{"sub_scores":[{"accuracy":分數, "completeness":分數, "integrity":分數, "comment":"評語"}, ...], "total_score":平均分, "suggestion":"整體建議"}`;
     }
 
-    // ---- 若語言為英文，附加輸出語言指令 ----
     if (lang === 'en') {
         prompt += `\n\n重要：請嚴格遵循上述所有中文評分規則，但所有評語、建議、comment 欄位必須以英文輸出。輸出 JSON 的鍵名保持不變（如 accuracy, fluency, integrity, total_score, suggestion, sub_scores, comment）。`;
     }
@@ -78,82 +75,85 @@ ${completenessRuleZh}
     return prompt;
 }
 
-/**
- * 呼叫星火大模型進行評分
- */
+function buildSparkUrl() {
+    const { host, pathname } = new URL(SPARK_URL);
+    const date = new Date().toUTCString();
+    const signatureOrigin = `host: ${host}\ndate: ${date}\nGET ${pathname} HTTP/1.1`;
+    const signature = crypto.createHmac('sha256', API_SECRET).update(signatureOrigin).digest('base64');
+    const authorizationOrigin = `api_key="${API_KEY}", algorithm="hmac-sha256", headers="host date request-line", signature="${signature}"`;
+    const authorization = Buffer.from(authorizationOrigin).toString('base64');
+    return `wss://${host}${pathname}?authorization=${encodeURIComponent(authorization)}&host=${host}&date=${encodeURIComponent(date)}`;
+}
+
 function scoreAnswer(questionInfo, answerText, lang) {
     return new Promise((resolve, reject) => {
-        // 截斷文字避免過長
-        let truncated = answerText;
-        if (answerText.length > 200) {
-            truncated = answerText.substring(0, 200) + '...(截斷)';
+        if (!WebSocket) {
+            reject(new Error('伺服器缺少 ws 套件：請確認 package.json 已加入 ws 依賴並重新部署'));
+            return;
+        }
+        if (!APPID || !API_KEY || !API_SECRET) {
+            reject(new Error('伺服器未設定訊飛環境變數'));
+            return;
         }
 
-        const urlObj = new URL(SPARK_URL);
-        const host = urlObj.host;
-        const path = urlObj.pathname;
-        const date = new Date().toUTCString();
-        const requestLine = `GET ${path} HTTP/1.1`;
-        const signatureOrigin = `host: ${host}\ndate: ${date}\n${requestLine}`;
-        const hmac = crypto.createHmac('sha256', API_SECRET);
-        hmac.update(signatureOrigin);
-        const signature = hmac.digest('base64');
-        const authorizationOrigin = `api_key="${API_KEY}", algorithm="hmac-sha256", headers="host date request-line", signature="${signature}"`;
-        const authorization = Buffer.from(authorizationOrigin).toString('base64');
-        const wsUrl = `wss://${host}${path}?authorization=${encodeURIComponent(authorization)}&host=${host}&date=${encodeURIComponent(date)}`;
-
-        const ws = new WebSocket(wsUrl);
-        let resultText = '';
-        let finished = false;
+        const truncated = answerText.length > MAX_ANSWER_CHARS
+            ? answerText.substring(0, MAX_ANSWER_CHARS) + '...(截斷)'
+            : answerText;
 
         const prompt = buildPrompt(questionInfo, truncated, lang);
-        // 系統訊息：根據語言設定，但評分規則已在提示詞中明確
-        const systemContent = lang === 'zh' 
-            ? '你是一個專業的普通話口語評測助手，嚴格按JSON格式輸出，且必須使用標準書面語，嚴禁粵語口語。' 
+        const systemContent = lang === 'zh'
+            ? '你是一個專業的普通話口語評測助手，嚴格按JSON格式輸出，且必須使用標準書面語，嚴禁粵語口語。'
             : 'You are a professional Mandarin speaking assessment assistant. Follow the Chinese scoring rules above, but output all textual comments and suggestions in English. Output strictly in JSON.';
+
+        const ws = new WebSocket(buildSparkUrl());
+        let resultText = '';
+        let settled = false;
+        let timer = null;
+
+        function cleanup() {
+            if (timer) { clearTimeout(timer); timer = null; }
+            try {
+                if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) ws.close();
+            } catch (e) { /* 已關閉 */ }
+        }
+        function fail(err) {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(err);
+        }
+        function succeed() {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve(resultText);
+        }
+
+        timer = setTimeout(() => fail(new Error('Spark 請求逾時（30秒）')), SPARK_TIMEOUT);
 
         ws.on('open', () => {
             ws.send(JSON.stringify({
                 header: { app_id: APPID, uid: 'student' },
                 parameter: { chat: { domain: '4.0Ultra', temperature: 0.3, max_tokens: 1024, top_k: 5 } },
-                payload: { message: { text: [ { role: 'system', content: systemContent }, { role: 'user', content: prompt } ] } }
+                payload: { message: { text: [{ role: 'system', content: systemContent }, { role: 'user', content: prompt }] } }
             }));
         });
 
         ws.on('message', (data) => {
-            try {
-                const msg = JSON.parse(data);
-                if (msg.header && msg.header.code !== 0) {
-                    reject(new Error(`Spark 錯誤碼: ${msg.header.code}`));
-                    return;
-                }
-                if (msg.payload && msg.payload.choices && msg.payload.choices.text) {
-                    for (const t of msg.payload.choices.text) {
-                        resultText += t.content;
-                    }
-                }
-                if (msg.header && msg.header.status === 2) {
-                    finished = true;
-                    ws.close();
-                    resolve(resultText);
-                }
-            } catch (e) {
-                reject(e);
+            let msg;
+            try { msg = JSON.parse(data); } catch (e) { fail(new Error('Spark 回應解析失敗')); return; }
+            if (msg.header && msg.header.code !== 0) {
+                fail(new Error(`Spark 錯誤碼 ${msg.header.code}：${msg.header.message || ''}`));
+                return;
             }
+            if (msg.payload && msg.payload.choices && msg.payload.choices.text) {
+                for (const t of msg.payload.choices.text) resultText += (t.content || '');
+            }
+            if (msg.header && msg.header.status === 2) succeed();
         });
 
-        ws.on('error', (err) => reject(err));
-        ws.on('close', () => {
-            if (!finished) reject(new Error('Spark 連線關閉，未取得結果'));
-        });
-
-        // 超時時間延長至 30 秒
-        setTimeout(() => {
-            if (!finished) {
-                ws.close();
-                reject(new Error('Spark 請求逾時'));
-            }
-        }, 30000);
+        ws.on('error', (err) => fail(new Error('Spark 連線錯誤：' + (err.message || '未知'))));
+        ws.on('close', () => { if (!settled) fail(new Error('Spark 連線關閉，未取得結果')); });
     });
 }
 
@@ -161,35 +161,32 @@ module.exports = async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
 
-    if (req.method === 'OPTIONS') {
-        res.status(200).end();
-        return;
-    }
-    if (req.method !== 'POST') {
-        res.status(405).json({ error: '不允許的 HTTP 方法' });
-        return;
-    }
+    if (req.method === 'OPTIONS') { res.status(200).end(); return; }
+    if (req.method !== 'POST') { res.status(405).json({ error: '不允許的 HTTP 方法' }); return; }
 
     try {
-        const { question, textAnswer, lang } = req.body;
+        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+        const { question, textAnswer, lang } = body;
+
         if (!question || !textAnswer) {
             res.status(400).json({ error: '缺少 question 或 textAnswer' });
             return;
         }
 
         const useLang = (lang === 'en') ? 'en' : 'zh';
-
-        // 檢測中文
         const hasChinese = /[\u4e00-\u9fa5]/.test(textAnswer);
+
         if (!hasChinese) {
-            const subCount = (question.subQuestions || []).length;
-            const subScores = subCount > 0 ? question.subQuestions.map(() => ({ accuracy: 0.0, completeness: 0.0, integrity: 0.0, comment: useLang === 'zh' ? '未使用普通話作答' : 'Not answered in Mandarin' })) : [];
-            const suggestion = useLang === 'zh' ? '檢測到英文或非中文回應，請以普通話作答。' : 'English or non-Chinese detected, please answer in Mandarin.';
+            const subScores = (question.subQuestions || []).map(() => ({
+                accuracy: 0.0, completeness: 0.0, integrity: 0.0,
+                comment: useLang === 'zh' ? '未使用普通話作答' : 'Not answered in Mandarin'
+            }));
             res.status(200).json({
                 score: {
                     total_score: 0.0,
-                    suggestion: suggestion,
+                    suggestion: useLang === 'zh' ? '檢測到英文或非中文回應，請以普通話作答。' : 'English or non-Chinese detected, please answer in Mandarin.',
                     sub_scores: subScores
                 }
             });
@@ -197,18 +194,17 @@ module.exports = async (req, res) => {
         }
 
         const scoreRaw = await scoreAnswer(question, textAnswer, useLang);
+        let jsonStr = scoreRaw.trim().replace(/^```json\s*/, '').replace(/\s*```$/, '');
+        const match = jsonStr.match(/\{[\s\S]*\}/);
+        if (match) jsonStr = match[0];
+
         let scoreJSON;
-        try {
-            let jsonStr = scoreRaw.trim();
-            jsonStr = jsonStr.replace(/^```json\s*/, '').replace(/\s*```$/, '');
-            const match = jsonStr.match(/\{[\s\S]*\}/);
-            if (match) jsonStr = match[0];
-            scoreJSON = JSON.parse(jsonStr);
-        } catch (e) {
-            scoreJSON = { error: '評分解析失敗', raw: scoreRaw };
+        try { scoreJSON = JSON.parse(jsonStr); } catch (e) {
+            throw new Error('評分回應解析失敗：' + scoreRaw.slice(0, 120));
         }
+
         res.status(200).json({ score: scoreJSON });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(500).json({ error: err.message || '評分服務異常' });
     }
 };
