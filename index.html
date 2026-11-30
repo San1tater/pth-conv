@@ -249,7 +249,7 @@ answering: '作答中',
 alreadyAnswered: '已作答',
 notStarted: '未開始',
 progress: '評測進行中，請稍等。',
-recognizingHint: '正在按標準節奏傳送音頻，約需與錄音時長相當的時間，請勿切換分頁。',
+recognizingHint: '正在傳送音頻（約需錄音時長的五分之一），期間請勿切換分頁。',
 englishDetected: '檢測到英文回應，評分項目均為 0 分，請以普通話作答。',
 notMandarin: '未使用普通話作答',
 waiting: '請稍等...',
@@ -324,7 +324,7 @@ answering: 'Answering',
 alreadyAnswered: 'Done',
 notStarted: 'Not started',
 progress: 'Processing, please wait...',
-recognizingHint: 'Sending audio at the required pace; this takes about as long as the recording. Keep this tab active.',
+recognizingHint: 'Uploading audio (about one-fifth of the recording length). Keep this tab active.',
 englishDetected: 'English detected, all scores are 0. Please answer in Putonghua.',
 notMandarin: 'Not answered in Putonghua',
 waiting: 'Please wait...',
@@ -1403,23 +1403,29 @@ return data.url;
 }
 
 // ================================================================
-// 20. 語音識別（先錄後識：40ms / 1280B 官方節奏）
+// 20. 語音識別（先錄後識：40ms 節奏、6400B/幀 ≈ 5 倍實時上傳）
+//     官方允許 frameSize 為 1280 整數倍，單幀 base64 ≤ 13000B；
+//     6400B raw → base64 約 8536B，合規。55s 音頻約 11s 傳完，
+//     遠低於服務端 60s 會話上限，計時器抖動餘量充足。
 // ================================================================
 function recognizeWithIat(audioBase64, wsUrl) {
 return new Promise((resolve, reject) => {
 const audioBytes = Uint8Array.from(atob(audioBase64), c => c.charCodeAt(0));
-const FRAME_BYTES = 1280;
-const FRAME_INTERVAL = 40;
-const audioMs = audioBytes.length / 32;
+const FRAME_BYTES = 6400;                 // 1280 × 5 = 200ms 音頻/幀
+const FRAME_INTERVAL = 40;                // 官方要求每 40ms 發一幀
+const frameCount = Math.ceil(audioBytes.length / FRAME_BYTES);
+const expectedSendMs = frameCount * FRAME_INTERVAL;
+const audioSec = Math.round(audioBytes.length / 32000);
 const ws = new WebSocket(wsUrl);
 let transcript = '';
 let settled = false;
 let sendTimer = null;
 let offset = 0;
 
+// 超時 = 預期發送時長 + 15s（連線與引擎收尾）
 const timeout = setTimeout(() => {
-fail(new Error('語音識別超時（音頻約 ' + Math.round(audioMs / 1000) + ' 秒）'));
-}, audioMs + 15000);
+fail(new Error('語音識別超時（音頻約 ' + audioSec + ' 秒）'));
+}, expectedSendMs + 15000);
 
 function cleanup() {
 clearTimeout(timeout);
