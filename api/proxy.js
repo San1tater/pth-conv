@@ -1,6 +1,6 @@
 const MAAS_URL = 'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions';
 const MAAS_API_KEY = process.env.MAAS_API_KEY;
-const MAAS_MODEL = process.env.MAAS_MODEL || 'spark-x2.5-4b';
+const MAAS_MODEL = process.env.MAAS_MODEL || 'spark-x2.6';
 const MAAS_TIMEOUT = 50000;
 const MAX_ANSWER_CHARS = 1200;
 
