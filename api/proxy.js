@@ -1,7 +1,7 @@
 const MAAS_URL = 'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions';
 const MAAS_API_KEY = process.env.MAAS_API_KEY;
 const MAAS_MODEL = process.env.MAAS_MODEL || 'spark-x2.5-1.7b';
-const MAAS_TIMEOUT = 45000;
+const MAAS_TIMEOUT = 50000;
 const MAX_ANSWER_CHARS = 1200;
 
 /**
@@ -103,13 +103,14 @@ async function scoreAnswer(questionInfo, answerText, lang) {
                 ],
                 stream: false,
                 temperature: 0.3,
-                max_tokens: 2048
+                max_tokens: 8192,
+                enable_thinking: false
             }),
             signal: controller.signal
         });
         raw = await res.text();
     } catch (e) {
-        if (e.name === 'AbortError') throw new Error('MaaS 請求逾時（45秒）');
+        if (e.name === 'AbortError') throw new Error('MaaS 請求逾時（50秒）');
         throw new Error('無法連接 MaaS：' + (e.message || '網路錯誤'));
     } finally {
         clearTimeout(timer);
@@ -124,13 +125,21 @@ async function scoreAnswer(questionInfo, answerText, lang) {
     }
 
     const choice = data && data.choices && data.choices[0];
-    if (!choice || !choice.message || !choice.message.content) {
+    if (!choice || !choice.message) {
+        throw new Error('MaaS 回應格式異常：' + raw.slice(0, 140));
+    }
+
+    const content = choice.message.content || '';
+    if (!content.trim()) {
+        if (choice.finish_reason === 'length') {
+            throw new Error('模型思考耗盡輸出預算，未產生正式回答（該模型不支援關閉思考），請改用其他模型：設定 MAAS_MODEL');
+        }
         throw new Error('MaaS 回應缺少內容：' + raw.slice(0, 140));
     }
     if (choice.finish_reason === 'length') {
         throw new Error('評分回應被截斷（max_tokens 不足），請重試');
     }
-    return choice.message.content;
+    return content;
 }
 
 module.exports = async (req, res) => {
