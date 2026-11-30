@@ -1,17 +1,11 @@
-const crypto = require('crypto');
-
-let WebSocket = null;
-try { WebSocket = require('ws'); } catch (e) { WebSocket = null; }
-
-const APPID = process.env.XUNFEI_APPID;
-const API_KEY = process.env.XUNFEI_API_KEY;
-const API_SECRET = process.env.XUNFEI_API_SECRET;
-const SPARK_URL = 'wss://spark-api.xf-yun.com/v4.0/chat';
-const SPARK_TIMEOUT = 30000;
+const MAAS_URL = 'https://maas-api.cn-huabei-1.xf-yun.com/v2/chat/completions';
+const MAAS_API_KEY = process.env.MAAS_API_KEY;
+const MAAS_MODEL = process.env.MAAS_MODEL || 'spark-x2.5-1.7b';
+const MAAS_TIMEOUT = 45000;
 const MAX_ANSWER_CHARS = 1200;
 
 /**
- * 根據語言生成評分提示詞
+ * 根據語言生成評分提示詞（與原版完全一致）
  */
 function buildPrompt(questionInfo, answerText, lang) {
     const isOpen = questionInfo.type === 'open';
@@ -75,86 +69,68 @@ ${completenessRuleZh}
     return prompt;
 }
 
-function buildSparkUrl() {
-    const { host, pathname } = new URL(SPARK_URL);
-    const date = new Date().toUTCString();
-    const signatureOrigin = `host: ${host}\ndate: ${date}\nGET ${pathname} HTTP/1.1`;
-    const signature = crypto.createHmac('sha256', API_SECRET).update(signatureOrigin).digest('base64');
-    const authorizationOrigin = `api_key="${API_KEY}", algorithm="hmac-sha256", headers="host date request-line", signature="${signature}"`;
-    const authorization = Buffer.from(authorizationOrigin).toString('base64');
-    return `wss://${host}${pathname}?authorization=${encodeURIComponent(authorization)}&host=${host}&date=${encodeURIComponent(date)}`;
-}
+/**
+ * 呼叫星辰 MaaS（OpenAI 相容 HTTP 接口）進行評分
+ */
+async function scoreAnswer(questionInfo, answerText, lang) {
+    if (!MAAS_API_KEY) throw new Error('伺服器未設定 MAAS_API_KEY');
 
-function scoreAnswer(questionInfo, answerText, lang) {
-    return new Promise((resolve, reject) => {
-        if (!WebSocket) {
-            reject(new Error('伺服器缺少 ws 套件：請確認 package.json 已加入 ws 依賴並重新部署'));
-            return;
-        }
-        if (!APPID || !API_KEY || !API_SECRET) {
-            reject(new Error('伺服器未設定訊飛環境變數'));
-            return;
-        }
+    const truncated = answerText.length > MAX_ANSWER_CHARS
+        ? answerText.substring(0, MAX_ANSWER_CHARS) + '...(截斷)'
+        : answerText;
 
-        const truncated = answerText.length > MAX_ANSWER_CHARS
-            ? answerText.substring(0, MAX_ANSWER_CHARS) + '...(截斷)'
-            : answerText;
+    const prompt = buildPrompt(questionInfo, truncated, lang);
+    const systemContent = lang === 'zh'
+        ? '你是一個專業的普通話口語評測助手，嚴格按JSON格式輸出，且必須使用標準書面語，嚴禁粵語口語。'
+        : 'You are a professional Mandarin speaking assessment assistant. Follow the Chinese scoring rules above, but output all textual comments and suggestions in English. Output strictly in JSON.';
 
-        const prompt = buildPrompt(questionInfo, truncated, lang);
-        const systemContent = lang === 'zh'
-            ? '你是一個專業的普通話口語評測助手，嚴格按JSON格式輸出，且必須使用標準書面語，嚴禁粵語口語。'
-            : 'You are a professional Mandarin speaking assessment assistant. Follow the Chinese scoring rules above, but output all textual comments and suggestions in English. Output strictly in JSON.';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MAAS_TIMEOUT);
 
-        const ws = new WebSocket(buildSparkUrl());
-        let resultText = '';
-        let settled = false;
-        let timer = null;
-
-        function cleanup() {
-            if (timer) { clearTimeout(timer); timer = null; }
-            try {
-                if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) ws.close();
-            } catch (e) { /* 已關閉 */ }
-        }
-        function fail(err) {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            reject(err);
-        }
-        function succeed() {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            resolve(resultText);
-        }
-
-        timer = setTimeout(() => fail(new Error('Spark 請求逾時（30秒）')), SPARK_TIMEOUT);
-
-        ws.on('open', () => {
-            ws.send(JSON.stringify({
-                header: { app_id: APPID, uid: 'student' },
-                parameter: { chat: { domain: '4.0Ultra', temperature: 0.3, max_tokens: 1024, top_k: 5 } },
-                payload: { message: { text: [{ role: 'system', content: systemContent }, { role: 'user', content: prompt }] } }
-            }));
+    let res, raw;
+    try {
+        res = await fetch(MAAS_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + MAAS_API_KEY
+            },
+            body: JSON.stringify({
+                model: MAAS_MODEL,
+                messages: [
+                    { role: 'system', content: systemContent },
+                    { role: 'user', content: prompt }
+                ],
+                stream: false,
+                temperature: 0.3,
+                max_tokens: 2048
+            }),
+            signal: controller.signal
         });
+        raw = await res.text();
+    } catch (e) {
+        if (e.name === 'AbortError') throw new Error('MaaS 請求逾時（45秒）');
+        throw new Error('無法連接 MaaS：' + (e.message || '網路錯誤'));
+    } finally {
+        clearTimeout(timer);
+    }
 
-        ws.on('message', (data) => {
-            let msg;
-            try { msg = JSON.parse(data); } catch (e) { fail(new Error('Spark 回應解析失敗')); return; }
-            if (msg.header && msg.header.code !== 0) {
-                fail(new Error(`Spark 錯誤碼 ${msg.header.code}：${msg.header.message || ''}`));
-                return;
-            }
-            if (msg.payload && msg.payload.choices && msg.payload.choices.text) {
-                for (const t of msg.payload.choices.text) resultText += (t.content || '');
-            }
-            if (msg.header && msg.header.status === 2) succeed();
-        });
+    let data = null;
+    try { data = JSON.parse(raw); } catch (e) { /* 非 JSON */ }
 
-        ws.on('error', (err) => fail(new Error('Spark 連線錯誤：' + (err.message || '未知'))));
-        ws.on('close', () => { if (!settled) fail(new Error('Spark 連線關閉，未取得結果')); });
-    });
+    if (!res.ok) {
+        const msg = data && data.error && (data.error.message || data.error.code);
+        throw new Error('MaaS HTTP ' + res.status + '：' + (msg || raw.replace(/\s+/g, ' ').slice(0, 140)));
+    }
+
+    const choice = data && data.choices && data.choices[0];
+    if (!choice || !choice.message || !choice.message.content) {
+        throw new Error('MaaS 回應缺少內容：' + raw.slice(0, 140));
+    }
+    if (choice.finish_reason === 'length') {
+        throw new Error('評分回應被截斷（max_tokens 不足），請重試');
+    }
+    return choice.message.content;
 }
 
 module.exports = async (req, res) => {
@@ -188,7 +164,8 @@ module.exports = async (req, res) => {
                     total_score: 0.0,
                     suggestion: useLang === 'zh' ? '檢測到英文或非中文回應，請以普通話作答。' : 'English or non-Chinese detected, please answer in Mandarin.',
                     sub_scores: subScores
-                }
+                },
+                model: MAAS_MODEL
             });
             return;
         }
@@ -203,7 +180,7 @@ module.exports = async (req, res) => {
             throw new Error('評分回應解析失敗：' + scoreRaw.slice(0, 120));
         }
 
-        res.status(200).json({ score: scoreJSON });
+        res.status(200).json({ score: scoreJSON, model: MAAS_MODEL });
     } catch (err) {
         res.status(500).json({ error: err.message || '評分服務異常' });
     }
