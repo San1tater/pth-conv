@@ -5,14 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>普通話語音評測 · 音頻直連訊飛版</title>
 <link rel="icon" href="images/icon.png" />
-<!-- Firebase SDK (Compat) -->
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
-<!-- OpenCC 簡繁轉換 -->
 <script src="https://cdn.jsdelivr.net/npm/opencc-js@1.3.1/dist/umd/full.min.js"></script>
-<!-- pinyin-pro 純 CDN -->
 <script src="https://unpkg.com/pinyin-pro"></script>
-<!-- html2canvas 用於截圖 -->
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -370,7 +366,7 @@ return semester;
 }
 
 // ================================================================
-// 4. 簡繁轉換（用於語音轉寫內容及系統提示）
+// 4. 簡繁轉換
 // ================================================================
 let cnToHkConverter = null;
 let hkToCnConverter = null;
@@ -401,7 +397,7 @@ return text;
 }
 
 // ================================================================
-// 5. 分割函數：同時支援英文逗號和中文逗號
+// 5. 分割函數
 // ================================================================
 function splitKeywords(text) {
 if (!text || typeof text !== 'string') return [];
@@ -409,7 +405,7 @@ return text.split(/[,，]/).map(s => s.trim()).filter(s => s.length > 0);
 }
 
 // ================================================================
-// 6. 拼音工具（pinyin-pro），聲調5改為0（輕聲）
+// 6. 拼音工具
 // ================================================================
 function generatePinyinNum(text) {
 if (!text || typeof text !== 'string') return '';
@@ -477,25 +473,22 @@ return result.join(' ');
 }
 
 // ================================================================
-// 7. 生成關鍵詞表格 HTML（嚴格兩行，每列一個詞，無逗號）
+// 7. 關鍵詞表格
 // ================================================================
 function renderKeywordTable(keywords, pinyinArr, cellClass) {
 if (!keywords || keywords.length === 0) return '';
 const pinyinDisplay = (pinyinArr || []).map(py => py ? pinyinNumToHtml(py) : '');
 while (pinyinDisplay.length < keywords.length) pinyinDisplay.push('');
 const cellClassStr = cellClass || '';
-let html = '<table class="kw-table">';
-html += '<tr>';
+let html = '<table class="kw-table"><tr>';
 pinyinDisplay.forEach(py => {
 html += `<td class="${cellClassStr}"><span class="pinyin">${py}</span></td>`;
 });
-html += '</tr>';
-html += '<tr>';
+html += '</tr><tr>';
 keywords.forEach(kw => {
 html += `<td class="${cellClassStr}"><span class="word">${kw}</span></td>`;
 });
-html += '</tr>';
-html += '</table>';
+html += '</tr></table>';
 return html;
 }
 
@@ -523,7 +516,7 @@ let teacherUnlocked = false;
 const MAX_RECORDING_TIME = 55;
 
 // ================================================================
-// 9. Firestore 即時監聽，並按標題排序（拼音順序）
+// 9. Firestore 即時監聽
 // ================================================================
 let unsubscribeQuestions = null;
 function startListeningQuestions() {
@@ -532,10 +525,7 @@ unsubscribeQuestions = db.collection('questions')
 .orderBy('updatedAt', 'desc')
 .onSnapshot((snapshot) => {
 const rawQuestions = [];
-snapshot.forEach(doc => {
-const data = doc.data();
-rawQuestions.push({ id: doc.id, ...data });
-});
+snapshot.forEach(doc => { rawQuestions.push({ id: doc.id, ...doc.data() }); });
 rawQuestions.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'zh-Hans-CN'));
 questions = rawQuestions;
 render();
@@ -550,10 +540,7 @@ console.error('Firestore 監聽錯誤:', error);
 document.querySelectorAll('[data-view]').forEach(btn => {
 btn.addEventListener('click', function() {
 const view = this.dataset.view;
-if (view === 'teacher' && !teacherUnlocked) {
-promptTeacherPassword();
-return;
-}
+if (view === 'teacher' && !teacherUnlocked) { promptTeacherPassword(); return; }
 switchView(view);
 });
 });
@@ -575,11 +562,11 @@ overlay.id = 'teacherLockOverlay';
 overlay.innerHTML = `
 <div style="background:white; padding:30px 40px; border-radius:16px; box-shadow:0 8px 30px rgba(0,0,0,0.12); text-align:center; max-width:400px;">
 <h3 style="margin-bottom:12px;">🔒 ${t('teacherPasswordRequired')}</h3>
-<input type="password" id="teacherPasswordInput" placeholder="請輸入密碼" />
+<input type="password" id="teacherPasswordInput" placeholder="••••••" />
 <div id="teacherPasswordError" class="error" style="margin-top:8px; display:none;">${t('passwordError')}</div>
 <div style="margin-top:16px; display:flex; gap:10px; justify-content:center;">
 <button class="btn btn-primary" id="teacherPasswordConfirm">${t('unlock')}</button>
-<button class="btn btn-outline" id="teacherPasswordCancel">取消</button>
+<button class="btn btn-outline" id="teacherPasswordCancel">${t('cancel')}</button>
 </div>
 </div>
 `;
@@ -588,59 +575,32 @@ const input = document.getElementById('teacherPasswordInput');
 const confirmBtn = document.getElementById('teacherPasswordConfirm');
 const cancelBtn = document.getElementById('teacherPasswordCancel');
 const errorEl = document.getElementById('teacherPasswordError');
+input.focus();
+const grant = () => { teacherUnlocked = true; overlay.remove(); switchView('teacher'); };
+const deny = () => { errorEl.style.display = 'block'; input.value = ''; input.focus(); };
 const verify = () => {
 const pwd = input.value.trim();
 if (!pwd) return;
 db.collection('config').doc('teacher').get()
 .then(doc => {
-if (doc.exists) {
-const stored = doc.data().password;
-if (pwd === stored) {
-teacherUnlocked = true;
-overlay.remove();
-switchView('teacher');
-} else {
-errorEl.style.display = 'block';
-input.value = '';
-input.focus();
-}
-} else {
-if (pwd === 'admin123') {
-teacherUnlocked = true;
-overlay.remove();
-switchView('teacher');
-} else {
-errorEl.style.display = 'block';
-input.value = '';
-input.focus();
-}
-}
+const stored = doc.exists ? doc.data().password : 'admin123';
+if (pwd === stored) grant(); else deny();
 })
 .catch(err => {
 console.error('讀取密碼失敗:', err);
-if (pwd === 'admin123') {
-teacherUnlocked = true;
-overlay.remove();
-switchView('teacher');
-} else {
-errorEl.style.display = 'block';
-input.value = '';
-input.focus();
-}
+if (pwd === 'admin123') grant(); else deny();
 });
 };
 confirmBtn.onclick = verify;
 input.onkeydown = (e) => { if (e.key === 'Enter') verify(); };
 cancelBtn.onclick = () => {
 overlay.remove();
-if (currentView !== 'student') {
-switchView('student');
-}
+if (currentView !== 'student') switchView('student');
 };
 }
 
 // ================================================================
-// 11. 更新頂欄（語言切換時調用）
+// 11. 頂欄與語言切換
 // ================================================================
 function updateTopBar() {
 document.getElementById('appTitle').innerHTML =
@@ -660,10 +620,7 @@ render();
 });
 function render() {
 if (currentView === 'teacher') {
-if (!teacherUnlocked) {
-switchView('student');
-return;
-}
+if (!teacherUnlocked) { switchView('student'); return; }
 renderTeacher();
 } else {
 renderStudent();
@@ -676,8 +633,6 @@ renderStudent();
 const zhGrades = LANG.zh.gradeList;
 const zhSemesters = LANG.zh.semesterList;
 function renderTeacher() {
-if (!teacherFilterGrade) teacherFilterGrade = '';
-if (!teacherFilterSemester) teacherFilterSemester = '';
 let html = `
 <div class="teacher-grid">
 <div class="question-list">
@@ -701,13 +656,12 @@ ${zhSemesters.map((val, idx) => `<option value="${val}" ${teacherFilterSemester 
 </div>
 `;
 document.getElementById('mainContent').innerHTML = html;
-bindPinyinGenerateButtons();
 bindGradeSemesterSync();
 bindDragDropEvents();
 }
 function renderQuestionList() {
-const gradeFilter = document.getElementById('filterGrade')?.value || '';
-const semFilter = document.getElementById('filterSemester')?.value || '';
+const gradeFilter = document.getElementById('filterGrade')?.value || teacherFilterGrade || '';
+const semFilter = document.getElementById('filterSemester')?.value || teacherFilterSemester || '';
 teacherFilterGrade = gradeFilter;
 teacherFilterSemester = semFilter;
 let filtered = questions;
@@ -719,13 +673,11 @@ return `<div style="padding:20px; text-align:center; color:#8a9aa8;">${t('noQues
 let html = '';
 filtered.forEach(q => {
 const sel = (editingQuestionId === q.id) ? 'selected' : '';
-const gradeDisplay = getGradeDisplay(q.grade);
-const semDisplay = getSemesterDisplay(q.semester);
 html += `
 <div class="list-item ${sel}" onclick="window.selectQuestion('${q.id}')" data-id="${q.id}">
 <div class="info">
 <div class="title">${q.title}</div>
-<div class="meta">${gradeDisplay} · ${semDisplay} · ${q.type === 'open' ? t('open') : t('fixed')}</div>
+<div class="meta">${getGradeDisplay(q.grade)} · ${getSemesterDisplay(q.semester)} · ${q.type === 'open' ? t('open') : t('fixed')}</div>
 </div>
 <div class="actions">
 <button class="btn btn-outline btn-sm" onclick="event.stopPropagation(); window.editQuestion('${q.id}')">✎</button>
@@ -736,9 +688,7 @@ html += `
 });
 return html;
 }
-function deepClone(obj) {
-return JSON.parse(JSON.stringify(obj));
-}
+function deepClone(obj) { return JSON.parse(JSON.stringify(obj)); }
 function saveCurrentSubQuestions(q) {
 const sqDivs = document.querySelectorAll('.sub-question');
 if (sqDivs.length === 0) return;
@@ -754,17 +704,10 @@ let pn = splitKeywords(pInput ? pInput.value : '');
 const maxLen = Math.max(kw.length, pn.length);
 while (kw.length < maxLen) kw.push('');
 while (pn.length < maxLen) pn.push('');
-subs.push({
-question: qInput.value || '',
-answer: aInput ? aInput.value : '',
-keywords: kw,
-pinyin: pn
-});
+subs.push({ question: qInput.value || '', answer: aInput ? aInput.value : '', keywords: kw, pinyin: pn });
 }
 });
-if (subs.length > 0) {
-q.subQuestions = subs;
-}
+if (subs.length > 0) q.subQuestions = subs;
 }
 function saveCurrentEditorFields(q) {
 q.title = document.getElementById('editTitle')?.value || q.title || '';
@@ -780,22 +723,12 @@ teacherFilterSemester = q.semester;
 }
 function renderEditor() {
 if (!editingQuestionId) {
-return `
-<div class="empty-editor">
-<div class="icon">📂</div>
-<div>${t('emptyEditorHint')}</div>
-</div>
-`;
+return `<div class="empty-editor"><div class="icon">📂</div><div>${t('emptyEditorHint')}</div></div>`;
 }
 const q = questions.find(q => q.id === editingQuestionId);
 if (!q) {
 editingQuestionId = null;
-return `
-<div class="empty-editor">
-<div class="icon">📂</div>
-<div>${t('emptyEditorHint')}</div>
-</div>
-`;
+return `<div class="empty-editor"><div class="icon">📂</div><div>${t('emptyEditorHint')}</div></div>`;
 }
 const isOpen = q.type === 'open';
 const displayGrade = q.grade || teacherFilterGrade || '一年級';
@@ -807,190 +740,118 @@ let viewHtml = `
 <span style="font-size:13px; color:#6b7a8a;">${t('viewMode')}</span>
 </div>
 <div class="view-only">
-<div class="form-group">
-<label>${t('grade')}</label>
-<div class="readonly-value">${getGradeDisplay(q.grade)}</div>
-</div>
-<div class="form-group">
-<label>${t('semester')}</label>
-<div class="readonly-value">${getSemesterDisplay(q.semester)}</div>
-</div>
-<div class="form-group">
-<label>${t('type')}</label>
-<div class="readonly-value">${q.type === 'open' ? t('open') : t('fixed')}</div>
-</div>
+<div class="form-group"><label>${t('grade')}</label><div class="readonly-value">${getGradeDisplay(q.grade)}</div></div>
+<div class="form-group"><label>${t('semester')}</label><div class="readonly-value">${getSemesterDisplay(q.semester)}</div></div>
+<div class="form-group"><label>${t('type')}</label><div class="readonly-value">${q.type === 'open' ? t('open') : t('fixed')}</div></div>
 `;
 if (q.image) {
-viewHtml += `
-<div class="form-group">
-<label>${t('image')}</label>
-<div><img src="${q.image}" style="max-height:150px; border-radius:8px;" /></div>
-</div>
-`;
+viewHtml += `<div class="form-group"><label>${t('image')}</label><div><img src="${q.image}" style="max-height:150px; border-radius:8px;" /></div></div>`;
 }
 if (isOpen) {
-const keywords = q.keywords || [];
-const pinyinArr = q.pinyin || [];
-viewHtml += `
-<div class="form-group">
-<label>${t('keywords')}</label>
-<div class="kw-wrapper">${renderKeywordTable(keywords, pinyinArr, '')}</div>
-</div>
-`;
+viewHtml += `<div class="form-group"><label>${t('keywords')}</label><div class="kw-wrapper">${renderKeywordTable(q.keywords || [], q.pinyin || [], '')}</div></div>`;
 if (q.refAnswer) {
-viewHtml += `
-<div class="form-group">
-<label>${t('referenceAnswer')}</label>
-<div class="readonly-value">${q.refAnswer}</div>
-</div>
-`;
+viewHtml += `<div class="form-group"><label>${t('referenceAnswer')}</label><div class="readonly-value">${q.refAnswer}</div></div>`;
 }
 } else {
-const subs = q.subQuestions || [];
 viewHtml += `<div class="form-group"><label>${t('subQuestions')}</label>`;
-subs.forEach((sq, idx) => {
+(q.subQuestions || []).forEach((sq, idx) => {
 const kw = sq.keywords || [];
-const pn = sq.pinyin || [];
-let kwHtml = '';
-if (kw.length) {
-kwHtml = `<div class="kw-wrapper">${renderKeywordTable(kw, pn, '')}</div>`;
-}
+const kwHtml = kw.length ? `<div class="kw-wrapper">${renderKeywordTable(kw, sq.pinyin || [], '')}</div>` : '';
 viewHtml += `
 <div class="sub-question-view">
-<div class="sq-q"><strong>${idx+1}.</strong> ${sq.question}</div>
+<div class="sq-q"><strong>${idx + 1}.</strong> ${sq.question}</div>
 ${sq.answer ? `<div class="sq-a">💬 ${sq.answer}</div>` : ''}
 ${kwHtml}
-</div>
-`;
+</div>`;
 });
 viewHtml += `</div>`;
 }
-viewHtml += `
-<div style="margin-top:14px;">
-<button class="btn btn-outline" onclick="window.editQuestion('${q.id}')">✎ ${t('editQuestion')}</button>
-</div>
-</div>
-`;
+viewHtml += `<div style="margin-top:14px;"><button class="btn btn-outline" onclick="window.editQuestion('${q.id}')">✎ ${t('editQuestion')}</button></div></div>`;
 return viewHtml;
 }
-const pinyinArr = q.pinyin || [];
-const pinyinStr = pinyinArr.join(', ');
+const pinyinStr = (q.pinyin || []).join(', ');
 const keywordsStr = (q.keywords || []).join(', ');
 let editHtml = `
 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
 <h3>${t('editQuestion')}</h3>
 <span style="font-size:13px; color:#6b7a8a;">${t('editMode')}</span>
 </div>
-<div class="form-group">
-<label>${t('grade')}</label>
+<div class="form-group"><label>${t('grade')}</label>
 <select id="editGrade" class="sync-grade">
 ${zhGrades.map((val, idx) => `<option value="${val}" ${displayGrade === val ? 'selected' : ''}>${getCurrentGradeList()[idx]}</option>`).join('')}
-</select>
-</div>
-<div class="form-group">
-<label>${t('semester')}</label>
+</select></div>
+<div class="form-group"><label>${t('semester')}</label>
 <select id="editSemester" class="sync-semester">
 ${zhSemesters.map((val, idx) => `<option value="${val}" ${displaySemester === val ? 'selected' : ''}>${getCurrentSemesterList()[idx]}</option>`).join('')}
-</select>
-</div>
+</select></div>
 <div class="form-group"><label>${t('title')}</label><input id="editTitle" value="${q.title || ''}" /></div>
 <div class="form-group"><label>${t('type')}</label>
 <select id="editType" onchange="window.toggleQuestionType()">
-<option value="open" ${q.type==='open' ? 'selected' : ''}>${t('open')}</option>
-<option value="fixed" ${q.type==='fixed' ? 'selected' : ''}>${t('fixed')}</option>
-</select>
-</div>
-`;
-editHtml += `
+<option value="open" ${q.type === 'open' ? 'selected' : ''}>${t('open')}</option>
+<option value="fixed" ${q.type === 'fixed' ? 'selected' : ''}>${t('fixed')}</option>
+</select></div>
 <div class="form-group">
 <label>${t('image')}</label>
 <input type="file" id="editImage" accept="image/*" onchange="window.handleImageUpload(event)" />
 <div class="image-preview-container" id="imagePreviewContainer">
 ${q.image ? `<img src="${q.image}" />` : ''}
-${q.image ? `<button class="btn-remove-image" onclick="window.removeImage()">移除圖片</button>` : ''}
+${q.image ? `<button class="btn-remove-image" onclick="window.removeImage()">✕</button>` : ''}
 </div>
 <input type="hidden" id="editImageData" value="${q.image || ''}" />
 </div>
 `;
 if (isOpen) {
 editHtml += `
-<div class="form-group">
-<label>${t('keywords')}</label>
+<div class="form-group"><label>${t('keywords')}</label>
 <div style="display:flex; gap:6px;">
-<input id="editKeywords" value="${keywordsStr}" placeholder="逗號分隔 (中英文均可)" style="flex:1;" />
+<input id="editKeywords" value="${keywordsStr}" style="flex:1;" />
 <button class="btn btn-primary btn-sm" onclick="window.generatePinyinForOpen()">${t('generatePinyin')}</button>
-</div>
-</div>
-<div class="form-group">
-<label>${t('pinyin')}</label>
-<input id="editPinyin" value="${pinyinStr}" placeholder="逗號分隔 (中英文均可)" />
-</div>
-<div class="form-group">
-<label>${t('referenceAnswer')}</label>
-<textarea id="editRefAnswer" rows="2">${q.refAnswer || ''}</textarea>
-</div>
+</div></div>
+<div class="form-group"><label>${t('pinyin')}</label><input id="editPinyin" value="${pinyinStr}" /></div>
+<div class="form-group"><label>${t('referenceAnswer')}</label><textarea id="editRefAnswer" rows="2">${q.refAnswer || ''}</textarea></div>
 `;
 } else {
-editHtml += `
-<div style="margin-top:12px;"><strong>${t('subQuestions')}</strong> <button class="btn btn-outline btn-sm" onclick="window.addSubQuestion()">+ ${t('addSubQuestion')}</button></div>
-`;
-const subQs = q.subQuestions || [];
-subQs.forEach((sq, idx) => {
-const kwStr = (sq.keywords || []).join(', ');
-const pinyinStrSub = (sq.pinyin || []).join(', ');
+editHtml += `<div style="margin-top:12px;"><strong>${t('subQuestions')}</strong> <button class="btn btn-outline btn-sm" onclick="window.addSubQuestion()">+ ${t('addSubQuestion')}</button></div>`;
+(q.subQuestions || []).forEach((sq, idx) => {
 editHtml += `
 <div class="sub-question" data-index="${idx}" draggable="true">
 <div style="display:flex; align-items:center; gap:4px; margin-bottom:4px;">
-<span class="drag-handle">⠿</span>
-<span style="font-weight:600;">#${idx+1}</span>
+<span class="drag-handle">⠿</span><span style="font-weight:600;">#${idx + 1}</span>
 </div>
 <div class="row">
 <div class="form-group" style="flex:2;"><label>${t('question')}</label><input class="sq-question" value="${sq.question || ''}" /></div>
 <div class="form-group" style="flex:2;"><label>${t('answer')}</label><input class="sq-answer" value="${sq.answer || ''}" /></div>
 </div>
 <div class="row">
-<div class="form-group" style="flex:2;">
-<label>${t('keyword')}</label>
+<div class="form-group" style="flex:2;"><label>${t('keyword')}</label>
 <div style="display:flex; gap:6px;">
-<input class="sq-keywords" value="${kwStr}" placeholder="逗號分隔 (中英文均可)" style="flex:1;" />
+<input class="sq-keywords" value="${(sq.keywords || []).join(', ')}" style="flex:1;" />
 <button class="btn btn-primary btn-sm" onclick="window.generatePinyinForSub(this)">${t('generatePinyin')}</button>
-</div>
-</div>
-<div class="form-group" style="flex:2;">
-<label>${t('pinyin')}</label>
-<input class="sq-pinyin" value="${pinyinStrSub}" placeholder="逗號分隔 (中英文均可)" />
-</div>
+</div></div>
+<div class="form-group" style="flex:2;"><label>${t('pinyin')}</label><input class="sq-pinyin" value="${(sq.pinyin || []).join(', ')}" /></div>
 <div style="display:flex; align-items:flex-end; padding-bottom:4px;">
 <button class="btn btn-danger btn-sm" onclick="window.removeSubQuestion(this)">×</button>
 </div>
 </div>
-</div>
-`;
+</div>`;
 });
 }
 editHtml += `
 <div style="display:flex; gap:8px; margin-top:14px;">
 <button class="btn btn-success" onclick="window.saveQuestion()">💾 ${t('save')}</button>
 <button class="btn btn-outline" onclick="window.cancelEdit()">${t('cancel')}</button>
-</div>
-`;
+</div>`;
 return editHtml;
 }
 
 // ================================================================
-// 13. 拼音生成綁定
+// 13. 拼音生成
 // ================================================================
-function bindPinyinGenerateButtons() {}
 window.generatePinyinForOpen = function() {
 const kwInput = document.getElementById('editKeywords');
 const pinyinInput = document.getElementById('editPinyin');
 if (!kwInput || !pinyinInput) return;
-const text = kwInput.value;
-if (!text.trim()) {
-pinyinInput.value = '';
-return;
-}
-pinyinInput.value = generatePinyinNum(text);
+pinyinInput.value = kwInput.value.trim() ? generatePinyinNum(kwInput.value) : '';
 };
 window.generatePinyinForSub = function(btn) {
 const subDiv = btn.closest('.sub-question');
@@ -998,12 +859,7 @@ if (!subDiv) return;
 const kwInput = subDiv.querySelector('.sq-keywords');
 const pinyinInput = subDiv.querySelector('.sq-pinyin');
 if (!kwInput || !pinyinInput) return;
-const text = kwInput.value;
-if (!text.trim()) {
-pinyinInput.value = '';
-return;
-}
-pinyinInput.value = generatePinyinNum(text);
+pinyinInput.value = kwInput.value.trim() ? generatePinyinNum(kwInput.value) : '';
 };
 
 // ================================================================
@@ -1014,81 +870,52 @@ const editGrade = document.getElementById('editGrade');
 const editSemester = document.getElementById('editSemester');
 const filterGrade = document.getElementById('filterGrade');
 const filterSemester = document.getElementById('filterSemester');
-if (editGrade && filterGrade) {
-editGrade.removeEventListener('change', window._gradeSyncHandler);
-const handler = function() {
-const val = this.value;
-if (filterGrade) filterGrade.value = val;
-const q = questions.find(q => q.id === editingQuestionId);
-if (q && isEditingMode) {
-q.grade = val;
-}
-teacherFilterGrade = val;
+const refreshList = () => {
 const container = document.getElementById('questionListContainer');
 if (container) container.innerHTML = renderQuestionList();
 highlightSelected();
 };
-editGrade.addEventListener('change', handler);
-window._gradeSyncHandler = handler;
+if (editGrade && filterGrade) {
+editGrade.onchange = function() {
+filterGrade.value = this.value;
+teacherFilterGrade = this.value;
+const q = questions.find(q => q.id === editingQuestionId);
+if (q && isEditingMode) q.grade = this.value;
+refreshList();
+};
 }
 if (editSemester && filterSemester) {
-editSemester.removeEventListener('change', window._semesterSyncHandler);
-const handler = function() {
-const val = this.value;
-if (filterSemester) filterSemester.value = val;
+editSemester.onchange = function() {
+filterSemester.value = this.value;
+teacherFilterSemester = this.value;
 const q = questions.find(q => q.id === editingQuestionId);
-if (q && isEditingMode) {
-q.semester = val;
-}
-teacherFilterSemester = val;
-const container = document.getElementById('questionListContainer');
-if (container) container.innerHTML = renderQuestionList();
-highlightSelected();
+if (q && isEditingMode) q.semester = this.value;
+refreshList();
 };
-editSemester.addEventListener('change', handler);
-window._semesterSyncHandler = handler;
 }
 if (filterGrade) {
-filterGrade.removeEventListener('change', window._filterGradeSyncHandler);
-const handler = function() {
-const val = this.value;
-teacherFilterGrade = val;
-if (editGrade) editGrade.value = val;
+filterGrade.onchange = function() {
+teacherFilterGrade = this.value;
+if (editGrade) editGrade.value = this.value;
 const q = questions.find(q => q.id === editingQuestionId);
-if (q && isEditingMode) {
-q.grade = val;
-}
-const container = document.getElementById('questionListContainer');
-if (container) container.innerHTML = renderQuestionList();
-highlightSelected();
+if (q && isEditingMode) q.grade = this.value;
+refreshList();
 };
-filterGrade.addEventListener('change', handler);
-window._filterGradeSyncHandler = handler;
 }
 if (filterSemester) {
-filterSemester.removeEventListener('change', window._filterSemesterSyncHandler);
-const handler = function() {
-const val = this.value;
-teacherFilterSemester = val;
-if (editSemester) editSemester.value = val;
+filterSemester.onchange = function() {
+teacherFilterSemester = this.value;
+if (editSemester) editSemester.value = this.value;
 const q = questions.find(q => q.id === editingQuestionId);
-if (q && isEditingMode) {
-q.semester = val;
-}
-const container = document.getElementById('questionListContainer');
-if (container) container.innerHTML = renderQuestionList();
-highlightSelected();
+if (q && isEditingMode) q.semester = this.value;
+refreshList();
 };
-filterSemester.addEventListener('change', handler);
-window._filterSemesterSyncHandler = handler;
 }
 }
 function highlightSelected() {
 document.querySelectorAll('.list-item').forEach(el => {
 el.classList.remove('selected');
-if (el.dataset.id === editingQuestionId) {
-el.classList.add('selected');
-}
+if (el.dataset.id === editingQuestionId) el.classList.add('selected');
 });
 }
 
@@ -1102,10 +929,8 @@ subQuestions.forEach(el => {
 el.addEventListener('dragstart', function(e) {
 dragSrcIndex = parseInt(this.dataset.index, 10);
 e.dataTransfer.effectAllowed = 'move';
-this.classList.add('dragging');
 });
-el.addEventListener('dragend', function(e) {
-this.classList.remove('dragging');
+el.addEventListener('dragend', function() {
 document.querySelectorAll('.sub-question').forEach(el => el.classList.remove('drag-over'));
 });
 el.addEventListener('dragover', function(e) {
@@ -1113,18 +938,16 @@ e.preventDefault();
 e.dataTransfer.dropEffect = 'move';
 this.classList.add('drag-over');
 });
-el.addEventListener('dragleave', function(e) {
-this.classList.remove('drag-over');
-});
+el.addEventListener('dragleave', function() { this.classList.remove('drag-over'); });
 el.addEventListener('drop', function(e) {
 e.preventDefault();
 this.classList.remove('drag-over');
 const targetIndex = parseInt(this.dataset.index, 10);
 if (dragSrcIndex !== null && dragSrcIndex !== targetIndex) {
 const q = questions.find(q => q.id === editingQuestionId);
-if (q && q.subQuestions) {
+if (q) {
 saveCurrentSubQuestions(q);
-const subQs = q.subQuestions;
+const subQs = q.subQuestions || [];
 const [removed] = subQs.splice(dragSrcIndex, 1);
 subQs.splice(targetIndex, 0, removed);
 render();
@@ -1143,15 +966,8 @@ const filterGrade = document.getElementById('filterGrade')?.value || '一年級'
 const filterSemester = document.getElementById('filterSemester')?.value || '上學期';
 const newId = db.collection('questions').doc().id;
 const newQ = {
-grade: filterGrade,
-semester: filterSemester,
-title: '新題目',
-type: 'open',
-refAnswer: '',
-keywords: [],
-pinyin: [],
-image: '',
-subQuestions: [],
+grade: filterGrade, semester: filterSemester, title: '新題目', type: 'open',
+refAnswer: '', keywords: [], pinyin: [], image: '', subQuestions: [],
 updatedAt: firebase.firestore.FieldValue.serverTimestamp()
 };
 db.collection('questions').doc(newId).set(newQ)
@@ -1160,16 +976,12 @@ editingQuestionId = newId;
 isEditingMode = true;
 isNewQuestion = true;
 const q = questions.find(q => q.id === newId);
-if (q) originalQuestionData = deepClone(q);
-const fg = document.getElementById('filterGrade');
-const fs = document.getElementById('filterSemester');
-if (fg) fg.value = filterGrade;
-if (fs) fs.value = filterSemester;
+originalQuestionData = q ? deepClone(q) : deepClone({ id: newId, ...newQ });
 teacherFilterGrade = filterGrade;
 teacherFilterSemester = filterSemester;
 render();
 })
-.catch(err => console.error('新增題目失敗:', err));
+.catch(err => { console.error('新增題目失敗:', err); alert('新增失敗：' + err.message); });
 };
 window.selectQuestion = function(id) {
 if (isEditingMode) {
@@ -1177,31 +989,19 @@ if (isNewQuestion && editingQuestionId) {
 db.collection('questions').doc(editingQuestionId).delete().catch(() => {});
 const index = questions.findIndex(q => q.id === editingQuestionId);
 if (index !== -1) questions.splice(index, 1);
-isNewQuestion = false;
-originalQuestionData = null;
-editingQuestionId = null;
-isEditingMode = false;
 } else if (originalQuestionData) {
 const q = questions.find(q => q.id === editingQuestionId);
 if (q) Object.assign(q, originalQuestionData);
-originalQuestionData = null;
-isEditingMode = false;
-isNewQuestion = false;
-} else {
-isEditingMode = false;
-isNewQuestion = false;
-originalQuestionData = null;
 }
+isNewQuestion = false;
+originalQuestionData = null;
+isEditingMode = false;
 }
 editingQuestionId = id;
 isEditingMode = false;
 isNewQuestion = false;
 const q = questions.find(q => q.id === id);
 if (q) {
-const fg = document.getElementById('filterGrade');
-const fs = document.getElementById('filterSemester');
-if (fg) fg.value = q.grade || '';
-if (fs) fs.value = q.semester || '';
 teacherFilterGrade = q.grade || '';
 teacherFilterSemester = q.semester || '';
 }
@@ -1214,10 +1014,6 @@ editingQuestionId = id;
 const q = questions.find(q => q.id === id);
 if (q) {
 originalQuestionData = deepClone(q);
-const fg = document.getElementById('filterGrade');
-const fs = document.getElementById('filterSemester');
-if (fg) fg.value = q.grade || '';
-if (fs) fs.value = q.semester || '';
 teacherFilterGrade = q.grade || '';
 teacherFilterSemester = q.semester || '';
 }
@@ -1236,7 +1032,7 @@ originalQuestionData = null;
 alert(t('deleteSuccess'));
 render();
 })
-.catch(err => console.error('刪除失敗:', err));
+.catch(err => { console.error('刪除失敗:', err); alert('刪除失敗：' + err.message); });
 };
 window.applyFilter = function() {
 const grade = document.getElementById('filterGrade')?.value || '';
@@ -1245,8 +1041,8 @@ teacherFilterGrade = grade;
 teacherFilterSemester = sem;
 const eg = document.getElementById('editGrade');
 const es = document.getElementById('editSemester');
-if (eg) eg.value = grade;
-if (es) es.value = sem;
+if (eg && grade) eg.value = grade;
+if (es && sem) es.value = sem;
 const q = questions.find(q => q.id === editingQuestionId);
 if (q && isEditingMode) {
 q.grade = grade || q.grade;
@@ -1260,17 +1056,14 @@ if (!q) return;
 saveCurrentEditorFields(q);
 const currentType = document.getElementById('editType').value;
 if (currentType === 'open') {
-q.refAnswer = document.getElementById('editRefAnswer')?.value || '';
-const keywordsStr = document.getElementById('editKeywords')?.value || '';
-const pinyinStr = document.getElementById('editPinyin')?.value || '';
-q.keywords = splitKeywords(keywordsStr);
-q.pinyin = splitKeywords(pinyinStr);
+q.refAnswer = document.getElementById('editRefAnswer')?.value || q.refAnswer || '';
+q.keywords = splitKeywords(document.getElementById('editKeywords')?.value || '');
+q.pinyin = splitKeywords(document.getElementById('editPinyin')?.value || '');
 } else {
 saveCurrentSubQuestions(q);
 }
-const newType = document.getElementById('editType').value;
-q.type = newType;
-if (newType === 'open') {
+q.type = currentType;
+if (currentType === 'open') {
 q.subQuestions = [];
 if (!q.refAnswer) q.refAnswer = '';
 } else {
@@ -1308,9 +1101,8 @@ reader.onload = function(ev) {
 const q = questions.find(q => q.id === editingQuestionId);
 if (q) {
 q.image = ev.target.result;
-const container = document.getElementById('imagePreviewContainer');
-container.innerHTML =
-`<img src="${ev.target.result}" /><button class="btn-remove-image" onclick="window.removeImage()">移除圖片</button>`;
+document.getElementById('imagePreviewContainer').innerHTML =
+`<img src="${ev.target.result}" /><button class="btn-remove-image" onclick="window.removeImage()">✕</button>`;
 document.getElementById('editImageData').value = ev.target.result;
 }
 };
@@ -1321,8 +1113,7 @@ const q = questions.find(q => q.id === editingQuestionId);
 if (q) {
 q.image = '';
 document.getElementById('editImageData').value = '';
-const container = document.getElementById('imagePreviewContainer');
-container.innerHTML = '';
+document.getElementById('imagePreviewContainer').innerHTML = '';
 }
 };
 window.saveQuestion = function() {
@@ -1336,19 +1127,13 @@ q.title = title;
 q.image = imageData;
 q.type = type;
 let updateData = {
-grade: q.grade,
-semester: q.semester,
-title: title,
-type: type,
-image: imageData,
+grade: q.grade, semester: q.semester, title: title, type: type, image: imageData,
 updatedAt: firebase.firestore.FieldValue.serverTimestamp()
 };
 if (type === 'open') {
 const refAnswer = document.getElementById('editRefAnswer').value || '';
-const keywordsStr = document.getElementById('editKeywords').value || '';
-const pinyinStr = document.getElementById('editPinyin').value || '';
-const keywords = splitKeywords(keywordsStr);
-const pinyin = splitKeywords(pinyinStr);
+const keywords = splitKeywords(document.getElementById('editKeywords').value || '');
+const pinyin = splitKeywords(document.getElementById('editPinyin').value || '');
 const maxLen = Math.max(keywords.length, pinyin.length);
 while (keywords.length < maxLen) keywords.push('');
 while (pinyin.length < maxLen) pinyin.push('');
@@ -1382,7 +1167,7 @@ alert('儲存失敗：' + (err.message || '請檢查網路或圖片大小，並�
 };
 window.cancelEdit = function() {
 if (isNewQuestion && editingQuestionId) {
-if (confirm('取消將刪除未儲存的新題目，確定？')) {
+if (!confirm('取消將刪除未儲存的新題目，確定？')) return;
 db.collection('questions').doc(editingQuestionId).delete()
 .then(() => {
 editingQuestionId = null;
@@ -1392,26 +1177,16 @@ originalQuestionData = null;
 render();
 })
 .catch(err => console.error('刪除新題目失敗:', err));
+return;
 }
-} else if (originalQuestionData && editingQuestionId) {
+if (originalQuestionData && editingQuestionId) {
 const q = questions.find(q => q.id === editingQuestionId);
-if (q) {
-Object.assign(q, originalQuestionData);
-originalQuestionData = null;
-isEditingMode = false;
-render();
-} else {
-editingQuestionId = null;
-isEditingMode = false;
-originalQuestionData = null;
-render();
+if (q) Object.assign(q, originalQuestionData);
 }
-} else {
-editingQuestionId = null;
-isEditingMode = false;
 originalQuestionData = null;
+isEditingMode = false;
+isNewQuestion = false;
 render();
-}
 };
 
 // ================================================================
@@ -1425,14 +1200,12 @@ let html = `
 <select id="studentGrade" onchange="window.filterStudentQuestions()">
 <option value="">${t('pleaseSelect')}</option>
 ${zhGrades.map((val, idx) => `<option value="${val}" ${selectedGrade === val ? 'selected' : ''}>${getCurrentGradeList()[idx]}</option>`).join('')}
-</select>
-</div>
+</select></div>
 <div class="form-group"><label>${t('semester')}</label>
 <select id="studentSemester" onchange="window.filterStudentQuestions()">
 <option value="">${t('pleaseSelect')}</option>
 ${zhSemesters.map((val, idx) => `<option value="${val}" ${selectedSemester === val ? 'selected' : ''}>${getCurrentSemesterList()[idx]}</option>`).join('')}
-</select>
-</div>
+</select></div>
 </div>
 <div id="studentQuestionGrid">${renderStudentQuestions(selectedGrade, selectedSemester)}</div>
 `;
@@ -1447,17 +1220,14 @@ html += `
 <div class="question-card" onclick="window.selectStudentQuestion('${q.id}')">
 <div class="qtitle">${q.title}</div>
 ${q.image ? `<img src="${q.image}" />` : ''}
-</div>
-`;
+</div>`;
 });
 html += `</div>`;
 return html;
 }
 window.filterStudentQuestions = function() {
-const grade = document.getElementById('studentGrade')?.value || '';
-const sem = document.getElementById('studentSemester')?.value || '';
-selectedGrade = grade;
-selectedSemester = sem;
+selectedGrade = document.getElementById('studentGrade')?.value || '';
+selectedSemester = document.getElementById('studentSemester')?.value || '';
 renderStudent();
 };
 window.selectStudentQuestion = function(id) {
@@ -1493,15 +1263,12 @@ ${q.image ? `<img src="${q.image}" class="question-image" />` : ''}
 `;
 if (isOpen) {
 const keywords = q.keywords || [];
-const pinyinArr = q.pinyin || [];
 html += `<div style="font-size:14px; color:#4b5a6a;">${t('answerHere')}</div>`;
 if (keywords.length) {
-html += `<div class="keywords"><strong>${t('keywordsHint')}：</strong>`;
-html += `<div class="kw-wrapper">${renderKeywordTable(keywords, pinyinArr, '')}</div>`;
-html += `</div>`;
+html += `<div class="keywords"><strong>${t('keywordsHint')}：</strong><div class="kw-wrapper">${renderKeywordTable(keywords, q.pinyin || [], '')}</div></div>`;
 }
 html += `
-<div class="transcript-box" id="studentTranscript">${studentAnswerText ? toTraditional(studentAnswerText) : '🎤 '+t('transcriptResult')}</div>
+<div class="transcript-box" id="studentTranscript">${studentAnswerText ? toTraditional(studentAnswerText) : '🎤 ' + t('transcriptResult')}</div>
 <div class="record-controls">
 <span class="status-dot" id="recordDot"></span>
 <span class="timer" id="recordTimer">00:00</span>
@@ -1524,8 +1291,7 @@ html += `
 <div class="suggestion" id="suggestionText"><strong>💡 ${t('suggestion')}：</strong></div>
 <div style="font-size:12px; color:#8a9aa8; margin-top:4px;" id="scoreSource"></div>
 <button id="downloadScreenshotBtn" class="btn btn-primary" style="margin-top:12px;">📷 ${t('downloadScreenshot')}</button>
-</div>
-`;
+</div>`;
 } else {
 const subs = q.subQuestions || [];
 html += `<div class="sub-questions">`;
@@ -1537,23 +1303,13 @@ const statusText = answered ? t('alreadyAnswered') : (err ? '❌ ' + err : (subR
 let disabled = answered || subLocked || (subRecordingIndex !== null && subRecordingIndex !== idx);
 if (idx > 0 && !subAnswered[idx - 1]) disabled = true;
 const kw = sq.keywords || [];
-const pn = sq.pinyin || [];
-let kwHtml = '';
-if (kw.length) {
-const kwTableHtml = renderKeywordTable(kw, pn, '');
-kwHtml = `
-<div class="sq-keywords-middle">
-<span class="kw-label">${t('keywordsHint')}：</span>
-<span class="kw-wrapper">${kwTableHtml}</span>
-</div>
-`;
-} else {
-kwHtml = `<div class="sq-keywords-middle" style="flex:1 1 auto;"></div>`;
-}
+const kwHtml = kw.length
+? `<div class="sq-keywords-middle"><span class="kw-label">${t('keywordsHint')}：</span><span class="kw-wrapper">${renderKeywordTable(kw, sq.pinyin || [], '')}</span></div>`
+: `<div class="sq-keywords-middle" style="flex:1 1 auto;"></div>`;
 html += `
 <div class="sq-item">
 <div class="sq-item-row">
-<div class="sq-label"><strong>${idx+1}.</strong> ${sq.question}</div>
+<div class="sq-label"><strong>${idx + 1}.</strong> ${sq.question}</div>
 ${kwHtml}
 <div class="sq-actions">
 <span class="sq-status ${statusClass}">${statusText}</span>
@@ -1562,8 +1318,7 @@ ${kwHtml}
 </div>
 </div>
 <div class="sq-transcript">${subAnswers[idx] ? toTraditional(subAnswers[idx]) : ''}</div>
-</div>
-`;
+</div>`;
 });
 html += `</div>`;
 const allDone = subs.length > 0 && subs.every((_, idx) => subAnswered[idx]);
@@ -1588,17 +1343,12 @@ html += `
 <div class="sub-feedback" id="subFeedback"></div>
 <div style="font-size:12px; color:#8a9aa8; margin-top:4px;" id="scoreSource"></div>
 <button id="downloadScreenshotBtn" class="btn btn-primary" style="margin-top:12px;">📷 ${t('downloadScreenshot')}</button>
-</div>
-`;
+</div>`;
 }
 html += `</div>`;
 document.getElementById('mainContent').innerHTML = html;
 const downloadBtn = document.getElementById('downloadScreenshotBtn');
-if (downloadBtn) {
-downloadBtn.addEventListener('click', function() {
-downloadScreenshot();
-});
-}
+if (downloadBtn) downloadBtn.addEventListener('click', downloadScreenshot);
 if (isOpen) bindOpenRecording(q);
 else bindFixedRecording(q);
 }
@@ -1608,7 +1358,7 @@ else bindFixedRecording(q);
 // ================================================================
 const audioWorkletBlobUrl = URL.createObjectURL(new Blob([`
 class PCMProcessor extends AudioWorkletProcessor {
-process(inputs, outputs, parameters) {
+process(inputs) {
 const input = inputs[0];
 if (input && input.length > 0) {
 const channelData = input[0];
@@ -1653,21 +1403,20 @@ return data.url;
 }
 
 // ================================================================
-// 20. 語音識別（先錄後識：按官方節奏 40ms/1280B 分幀發送）
+// 20. 語音識別（先錄後識：40ms / 1280B 官方節奏）
 // ================================================================
 function recognizeWithIat(audioBase64, wsUrl) {
 return new Promise((resolve, reject) => {
 const audioBytes = Uint8Array.from(atob(audioBase64), c => c.charCodeAt(0));
-const FRAME_BYTES = 1280;                 // 16k/16bit/單聲道：40ms = 1280 字節
-const FRAME_INTERVAL = 40;                // 官方要求每 40ms 發一幀
-const audioMs = audioBytes.length / 32;   // 每秒 32000 字節
+const FRAME_BYTES = 1280;
+const FRAME_INTERVAL = 40;
+const audioMs = audioBytes.length / 32;
 const ws = new WebSocket(wsUrl);
 let transcript = '';
 let settled = false;
 let sendTimer = null;
 let offset = 0;
 
-// 自適應超時：節奏發送需時 ≈ 音頻時長，另留 15s 給連線與引擎收尾
 const timeout = setTimeout(() => {
 fail(new Error('語音識別超時（音頻約 ' + Math.round(audioMs / 1000) + ' 秒）'));
 }, audioMs + 15000);
@@ -1689,7 +1438,7 @@ business: { language: 'zh_cn', domain: 'iat', accent: 'mandarin', eos: 10000 },
 data: { status: 0, format: 'audio/L16;rate=16000', encoding: 'raw', audio: '' }
 }));
 sendTimer = setInterval(() => {
-if (ws.readyState !== WebSocket.OPEN) return; // 斷線交由 onclose 統一收尾
+if (ws.readyState !== WebSocket.OPEN) return;
 if (offset >= audioBytes.length) {
 clearInterval(sendTimer);
 sendTimer = null;
@@ -1943,13 +1692,11 @@ document.getElementById('fluencyScore').textContent = Math.round((grade.fluency 
 document.getElementById('integrityScore').textContent = Math.round((grade.integrity || 0) * factor);
 const sug = document.getElementById('suggestionText');
 sug.innerHTML = `<strong>💡 ${t('suggestion')}：</strong>`;
-sug.appendChild(document.createTextNode(grade.suggestion || ''));
+sug.appendChild(document.createTextNode(toTraditional(grade.suggestion || '')));
 document.getElementById('scoreSource').textContent = t('source') + '：' + (grade.source_model || '訊飛星火') + '（經後端代理）';
 document.querySelectorAll('#scoreResult .num').forEach(el => {
 const val = parseFloat(el.textContent);
-if (!isNaN(val)) {
-el.className = 'num' + (val >= 80 ? ' good' : val >= 60 ? ' mid' : ' poor');
-}
+if (!isNaN(val)) el.className = 'num' + (val >= 80 ? ' good' : val >= 60 ? ' mid' : ' poor');
 });
 }
 }
@@ -2124,7 +1871,7 @@ updateButtons();
 function buildFullAnswer() {
 let fullAnswer = '';
 subs.forEach((sq, idx) => {
-fullAnswer += `問題${idx+1}：${sq.question}\n回答：${subAnswers[idx] || ''}\n`;
+fullAnswer += `問題${idx + 1}：${sq.question}\n回答：${subAnswers[idx] || ''}\n`;
 });
 return fullAnswer;
 }
@@ -2185,8 +1932,8 @@ return;
 }
 const factor = 10;
 document.getElementById('totalScore').textContent = Math.round((grade.total_score || 0) * factor);
-let avgAcc = 0, avgComp = 0, avgInt = 0;
 const subScores = grade.sub_scores || [];
+let avgAcc = 0, avgComp = 0, avgInt = 0;
 if (subScores.length > 0) {
 let sumAcc = 0, sumComp = 0, sumInt = 0;
 subScores.forEach(s => {
@@ -2207,13 +1954,11 @@ document.getElementById('compScore').textContent = Math.round(avgComp * factor);
 document.getElementById('integrityScore').textContent = Math.round(avgInt * factor);
 const sug = document.getElementById('suggestionText');
 sug.innerHTML = `<strong>💡 ${t('suggestion')}：</strong>`;
-sug.appendChild(document.createTextNode(grade.suggestion || ''));
+sug.appendChild(document.createTextNode(toTraditional(grade.suggestion || '')));
 document.getElementById('scoreSource').textContent = t('source') + '：' + (grade.source_model || '訊飛星火') + '（經後端代理）';
 document.querySelectorAll('#scoreResult .num').forEach(el => {
 const val = parseFloat(el.textContent);
-if (!isNaN(val)) {
-el.className = 'num' + (val >= 80 ? ' good' : val >= 60 ? ' mid' : ' poor');
-}
+if (!isNaN(val)) el.className = 'num' + (val >= 80 ? ' good' : val >= 60 ? ' mid' : ' poor');
 });
 const fb = document.getElementById('subFeedback');
 fb.innerHTML = '';
@@ -2221,8 +1966,8 @@ fb.innerHTML = '';
 const s = subScores[idx] || { accuracy: 0, completeness: 0, integrity: 0, comment: '' };
 const item = document.createElement('div');
 item.className = 'fb-item';
-item.innerHTML = `<strong>${idx+1}.</strong> ${sq.question}<br>內容:${Math.round((s.accuracy || 0)*factor)} 完整性:${Math.round((s.completeness || 0)*factor)} 語音:${Math.round((s.integrity || 0)*factor)}<br>💬 `;
-item.appendChild(document.createTextNode(s.comment || ''));
+item.innerHTML = `<strong>${idx + 1}.</strong> ${sq.question}<br>內容:${Math.round((s.accuracy || 0) * factor)} 完整性:${Math.round((s.completeness || 0) * factor)} 語音:${Math.round((s.integrity || 0) * factor)}<br>💬 `;
+item.appendChild(document.createTextNode(toTraditional(s.comment || '')));
 fb.appendChild(item);
 });
 }
@@ -2236,24 +1981,15 @@ updateButtons();
 function downloadScreenshot() {
 const element = document.getElementById('answerArea') || document.getElementById('mainContent');
 if (!element) return;
-if (typeof html2canvas === 'undefined') {
-alert('html2canvas 未載入，請檢查網路。');
-return;
-}
-html2canvas(element, {
-scale: 2,
-useCORS: true,
-logging: false,
-backgroundColor: '#ffffff'
-}).then(canvas => {
+if (typeof html2canvas === 'undefined') { alert('html2canvas 未載入，請檢查網路。'); return; }
+html2canvas(element, { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' })
+.then(canvas => {
 const link = document.createElement('a');
 link.download = '評測結果.png';
 link.href = canvas.toDataURL('image/png');
 link.click();
-}).catch(err => {
-console.error('截圖失敗:', err);
-alert('截圖生成失敗，請重試。');
-});
+})
+.catch(err => { console.error('截圖失敗:', err); alert('截圖生成失敗，請重試。'); });
 }
 
 // ================================================================
